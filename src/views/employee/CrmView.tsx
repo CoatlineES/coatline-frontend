@@ -89,8 +89,8 @@ function SearchableAccountSelect({
   
   const selectedAccount = accounts.find(a => a.id === value);
   const filteredAccounts = accounts.filter(a => 
-    a.name.toLowerCase().includes(search.toLowerCase()) || 
-    (a.cif && a.cif.toLowerCase().includes(search.toLowerCase()))
+    (a?.name || '').toLowerCase().includes(search.toLowerCase()) || 
+    (a?.cif && a.cif.toLowerCase().includes(search.toLowerCase()))
   );
 
   return (
@@ -1067,12 +1067,15 @@ export default function CrmView() {
   const [showBulkActivityModal, setShowBulkActivityModal] = useState(false);
   const [isBulkSelectionMode, setIsBulkSelectionMode] = useState(false);
   const [selectedAccounts, setSelectedAccounts] = useState<Set<string>>(new Set());
+  const [lastSelectedAccountId, setLastSelectedAccountId] = useState<string | null>(null);
   
   const [isBulkSelectionModeContacts, setIsBulkSelectionModeContacts] = useState(false);
   const [selectedContacts, setSelectedContacts] = useState<Set<string>>(new Set());
+  const [lastSelectedContactId, setLastSelectedContactId] = useState<string | null>(null);
 
   const [isBulkSelectionModeActivities, setIsBulkSelectionModeActivities] = useState(false);
   const [selectedActivities, setSelectedActivities] = useState<Set<string>>(new Set());
+  const [lastSelectedActivityId, setLastSelectedActivityId] = useState<string | null>(null);
   const [showBulkRescheduleModal, setShowBulkRescheduleModal] = useState(false);
   const [showBulkEditActivitiesModal, setShowBulkEditActivitiesModal] = useState(false);
   const [showBulkDeleteConfirmModal, setShowBulkDeleteConfirmModal] = useState(false);
@@ -1112,40 +1115,140 @@ export default function CrmView() {
     if (activeTab === 'contacts') {
       setIsBulkSelectionModeContacts(!isBulkSelectionModeContacts);
       setSelectedContacts(new Set());
+      setLastSelectedContactId(null);
     } else {
       setIsBulkSelectionMode(!isBulkSelectionMode);
       setSelectedAccounts(new Set());
+      setLastSelectedAccountId(null);
     }
   };
 
-  const toggleAccountSelection = (id: string) => {
+  const toggleAccountSelection = (id: string, shiftKey: boolean = false) => {
     const newSelection = new Set(selectedAccounts);
-    if (newSelection.has(id)) newSelection.delete(id);
-    else newSelection.add(id);
+    const shouldSelect = !newSelection.has(id);
+
+    if (shiftKey && lastSelectedAccountId && lastSelectedAccountId !== id) {
+      const startIdx = filteredAccounts.findIndex(a => a.id === lastSelectedAccountId);
+      const endIdx = filteredAccounts.findIndex(a => a.id === id);
+      if (startIdx !== -1 && endIdx !== -1) {
+        const [from, to] = startIdx < endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
+        for (let i = from; i <= to; i++) {
+          const itemId = filteredAccounts[i].id;
+          if (shouldSelect) newSelection.add(itemId);
+          else newSelection.delete(itemId);
+        }
+        window.getSelection()?.removeAllRanges();
+        setSelectedAccounts(newSelection);
+        setLastSelectedAccountId(id);
+        return;
+      }
+    }
+
+    if (shouldSelect) newSelection.add(id);
+    else newSelection.delete(id);
     setSelectedAccounts(newSelection);
+    setLastSelectedAccountId(id);
   };
 
   const toggleAllFilteredAccounts = () => {
     if (selectedAccounts.size === filteredAccounts.length && filteredAccounts.length > 0) {
       setSelectedAccounts(new Set());
+      setLastSelectedAccountId(null);
     } else {
       setSelectedAccounts(new Set(filteredAccounts.map(a => a.id)));
     }
   };
 
-  const toggleContactSelection = (id: string) => {
+  const togglePageAccounts = () => {
+    const pageIds = paginatedAccounts.map(a => a.id);
+    const allPageSelected = pageIds.length > 0 && pageIds.every(id => selectedAccounts.has(id));
+    const next = new Set(selectedAccounts);
+    if (allPageSelected) {
+      pageIds.forEach(id => next.delete(id));
+    } else {
+      pageIds.forEach(id => next.add(id));
+      if (pageIds.length > 0) setLastSelectedAccountId(pageIds[pageIds.length - 1]);
+    }
+    setSelectedAccounts(next);
+  };
+
+  const toggleContactSelection = (id: string, shiftKey: boolean = false) => {
     const newSelection = new Set(selectedContacts);
-    if (newSelection.has(id)) newSelection.delete(id);
-    else newSelection.add(id);
+    const shouldSelect = !newSelection.has(id);
+
+    if (shiftKey && lastSelectedContactId && lastSelectedContactId !== id) {
+      const startIdx = filteredContacts.findIndex(c => c.id === lastSelectedContactId);
+      const endIdx = filteredContacts.findIndex(c => c.id === id);
+      if (startIdx !== -1 && endIdx !== -1) {
+        const [from, to] = startIdx < endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
+        for (let i = from; i <= to; i++) {
+          const itemId = filteredContacts[i].id;
+          if (shouldSelect) newSelection.add(itemId);
+          else newSelection.delete(itemId);
+        }
+        window.getSelection()?.removeAllRanges();
+        setSelectedContacts(newSelection);
+        setLastSelectedContactId(id);
+        return;
+      }
+    }
+
+    if (shouldSelect) newSelection.add(id);
+    else newSelection.delete(id);
     setSelectedContacts(newSelection);
+    setLastSelectedContactId(id);
   };
 
   const toggleAllFilteredContacts = () => {
     if (selectedContacts.size === filteredContacts.length && filteredContacts.length > 0) {
       setSelectedContacts(new Set());
+      setLastSelectedContactId(null);
     } else {
       setSelectedContacts(new Set(filteredContacts.map(c => c.id)));
     }
+  };
+
+  const togglePageContacts = () => {
+    const pageIds = paginatedContacts.map(c => c.id);
+    const allPageSelected = pageIds.length > 0 && pageIds.every(id => selectedContacts.has(id));
+    const next = new Set(selectedContacts);
+    if (allPageSelected) {
+      pageIds.forEach(id => next.delete(id));
+    } else {
+      pageIds.forEach(id => next.add(id));
+      if (pageIds.length > 0) setLastSelectedContactId(pageIds[pageIds.length - 1]);
+    }
+    setSelectedContacts(next);
+  };
+
+  const addBatchToSelection = (
+    items: { id: string }[],
+    currentSelected: Set<string>,
+    setSelected: React.Dispatch<React.SetStateAction<Set<string>>>,
+    setLastId: React.Dispatch<React.SetStateAction<string | null>>,
+    count: number,
+    startOffset: number = 0
+  ) => {
+    const next = new Set(currentSelected);
+    let added = 0;
+    let lastAddedId: string | null = null;
+    // Start searching from startOffset (e.g. current page start), then wrap or continue through full list
+    for (let i = startOffset; i < items.length && added < count; i++) {
+      if (!next.has(items[i].id)) {
+        next.add(items[i].id);
+        lastAddedId = items[i].id;
+        added++;
+      }
+    }
+    for (let i = 0; i < startOffset && added < count; i++) {
+      if (!next.has(items[i].id)) {
+        next.add(items[i].id);
+        lastAddedId = items[i].id;
+        added++;
+      }
+    }
+    setSelected(next);
+    if (lastAddedId) setLastId(lastAddedId);
   };
 
   const handleBulkSubmit = async (templates: BulkActivityTemplate[]) => {
@@ -1173,18 +1276,40 @@ export default function CrmView() {
   const toggleBulkSelectionModeActivities = () => {
     setIsBulkSelectionModeActivities(prev => !prev);
     setSelectedActivities(new Set());
+    setLastSelectedActivityId(null);
   };
 
-  const toggleActivitySelection = (id: string) => {
+  const toggleActivitySelection = (id: string, shiftKey: boolean = false) => {
     const next = new Set(selectedActivities);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
+    const shouldSelect = !next.has(id);
+
+    if (shiftKey && lastSelectedActivityId && lastSelectedActivityId !== id) {
+      const startIdx = filteredActivities.findIndex(a => a.id === lastSelectedActivityId);
+      const endIdx = filteredActivities.findIndex(a => a.id === id);
+      if (startIdx !== -1 && endIdx !== -1) {
+        const [from, to] = startIdx < endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
+        for (let i = from; i <= to; i++) {
+          const itemId = filteredActivities[i].id;
+          if (shouldSelect) next.add(itemId);
+          else next.delete(itemId);
+        }
+        window.getSelection()?.removeAllRanges();
+        setSelectedActivities(next);
+        setLastSelectedActivityId(id);
+        return;
+      }
+    }
+
+    if (shouldSelect) next.add(id);
+    else next.delete(id);
     setSelectedActivities(next);
+    setLastSelectedActivityId(id);
   };
 
   const toggleAllFilteredActivities = () => {
     if (selectedActivities.size === filteredActivities.length && filteredActivities.length > 0) {
       setSelectedActivities(new Set());
+      setLastSelectedActivityId(null);
     } else {
       setSelectedActivities(new Set(filteredActivities.map(a => a.id)));
     }
@@ -1250,8 +1375,10 @@ export default function CrmView() {
       ].filter(Boolean))) as string[];
 
   // Fetch Data
-  const fetchData = async () => {
-    setIsLoading(true);
+  const fetchData = async (silent: boolean = false) => {
+    if (!silent) {
+      setIsLoading(true);
+    }
     setError('');
     try {
       const search = debouncedSearchQuery || undefined;
@@ -1265,6 +1392,10 @@ export default function CrmView() {
         if (dealsParams.closeDateTo) dealsParams.closeDateTo += 'T23:59:59.999Z';
         
         const actParams = { search, ...debouncedActivitiesFilters } as any;
+        // 'CALL' y 'LLAMADA' conviven en base de datos; filtramos ambos en memoria para no perder registros
+        if (actParams.activityType === ActivityType.CALL || actParams.activityType === ActivityType.LLAMADA) {
+          delete actParams.activityType;
+        }
         if (actParams.startDate) { actParams.startDate = actParams.startDate + 'T00:00:00.000Z'; }
         if (actParams.endDate) { actParams.endDate = actParams.endDate + 'T23:59:59.999Z'; }
         if (actParams.completedAtFrom) { actParams.completedAtFrom = actParams.completedAtFrom + 'T00:00:00.000Z'; }
@@ -1341,8 +1472,8 @@ export default function CrmView() {
   useEffect(() => {
     fetchData();
     const intervalId = setInterval(() => {
-      fetchData();
-    }, 60000); // Sincronización automática cada minuto
+      fetchData(true);
+    }, 60000); // Sincronización automática silenciosa cada minuto
     return () => clearInterval(intervalId);
   }, [debouncedSearchQuery, debouncedAccountsFilters, debouncedContactsFilters, debouncedDealsFilters, debouncedActivitiesFilters]);
 
@@ -1713,6 +1844,35 @@ export default function CrmView() {
         return false;
       }
     }
+    if (accountsFilters.name && accountsFilters.name.trim()) {
+      if (!(acc.name || '').toLowerCase().includes(accountsFilters.name.trim().toLowerCase())) return false;
+    }
+    if (accountsFilters.cif && accountsFilters.cif.trim()) {
+      if (!(acc.cif || '').toLowerCase().includes(accountsFilters.cif.trim().toLowerCase())) return false;
+    }
+    if (accountsFilters.city && accountsFilters.city.trim()) {
+      if (!(acc.city || '').toLowerCase().includes(accountsFilters.city.trim().toLowerCase())) return false;
+    }
+    if (accountsFilters.email && accountsFilters.email.trim()) {
+      if (!(acc.email || '').toLowerCase().includes(accountsFilters.email.trim().toLowerCase())) return false;
+    }
+    if (accountsFilters.phone && accountsFilters.phone.trim()) {
+      const qPhone = accountsFilters.phone.trim().toLowerCase();
+      const qDigits = accountsFilters.phone.replace(/\D/g, '');
+      const accPhone = (acc.phone || '').toLowerCase();
+      const accDigits = (acc.phone || '').replace(/\D/g, '');
+      if (!accPhone.includes(qPhone) && !(qDigits.length >= 3 && accDigits.includes(qDigits))) return false;
+    }
+    if (accountsFilters.startDate) {
+      const createdT = new Date(acc.createdAt).getTime();
+      const [y, m, d] = accountsFilters.startDate.split('-').map(Number);
+      if (createdT < new Date(y, m - 1, d, 0, 0, 0, 0).getTime()) return false;
+    }
+    if (accountsFilters.endDate) {
+      const createdT = new Date(acc.createdAt).getTime();
+      const [y, m, d] = accountsFilters.endDate.split('-').map(Number);
+      if (createdT > new Date(y, m - 1, d, 23, 59, 59, 999).getTime()) return false;
+    }
     if (accountsFilters.sectors && accountsFilters.sectors.length > 0) {
       const accSector = (acc.sector || '').trim().toLowerCase();
       if (!accountsFilters.sectors.some(s => s.trim().toLowerCase() === accSector)) {
@@ -1762,6 +1922,35 @@ export default function CrmView() {
       if (!matchName && !matchEmail && !matchPhone && !matchPosition && !matchNotes && !matchAccountName && !matchAccountCif && !matchAccountEmail && !matchAccountCity && !matchAccountPhone) {
         return false;
       }
+    }
+    if (contactsFilters.name && contactsFilters.name.trim()) {
+      if (!(contact.name || '').toLowerCase().includes(contactsFilters.name.trim().toLowerCase())) return false;
+    }
+    if (contactsFilters.email && contactsFilters.email.trim()) {
+      if (!(contact.email || '').toLowerCase().includes(contactsFilters.email.trim().toLowerCase())) return false;
+    }
+    if (contactsFilters.phone && contactsFilters.phone.trim()) {
+      const qPhone = contactsFilters.phone.trim().toLowerCase();
+      const qDigits = contactsFilters.phone.replace(/\D/g, '');
+      const cPhone = (contact.phone || '').toLowerCase();
+      const cDigits = (contact.phone || '').replace(/\D/g, '');
+      if (!cPhone.includes(qPhone) && !(qDigits.length >= 3 && cDigits.includes(qDigits))) return false;
+    }
+    if (contactsFilters.accountId && contactsFilters.accountId !== 'ALL') {
+      if (contact.accountId !== contactsFilters.accountId) return false;
+    }
+    if (contactsFilters.position && contactsFilters.position.trim()) {
+      if (!(contact.position || '').toLowerCase().includes(contactsFilters.position.trim().toLowerCase())) return false;
+    }
+    if (contactsFilters.startDate) {
+      const createdT = new Date(contact.createdAt).getTime();
+      const [y, m, d] = contactsFilters.startDate.split('-').map(Number);
+      if (createdT < new Date(y, m - 1, d, 0, 0, 0, 0).getTime()) return false;
+    }
+    if (contactsFilters.endDate) {
+      const createdT = new Date(contact.createdAt).getTime();
+      const [y, m, d] = contactsFilters.endDate.split('-').map(Number);
+      if (createdT > new Date(y, m - 1, d, 23, 59, 59, 999).getTime()) return false;
     }
     if (contactsFilters.sectors && contactsFilters.sectors.length > 0) {
       const contactSector = (contact.account?.sector || '').trim().toLowerCase();
@@ -1857,10 +2046,16 @@ export default function CrmView() {
     });
   }
 
-  if (dashboardActivityStatusFilter === 'PLANNED') {
+  const hasCompletionOrResultFilter = Boolean(
+    activitiesFilters.result ||
+    activitiesFilters.completedAtFrom ||
+    activitiesFilters.completedAtTo
+  );
+
+  if (dashboardActivityStatusFilter === 'PLANNED' && !hasCompletionOrResultFilter) {
     filteredActivities = filteredActivities.filter(a => a.status === ActivityStatus.PLANNED && !a.completedAt);
   } else if (dashboardActivityStatusFilter === 'COMPLETED') {
-    filteredActivities = filteredActivities.filter(a => a.status === ActivityStatus.COMPLETED || !!a.completedAt);
+    filteredActivities = filteredActivities.filter(a => a.status === ActivityStatus.COMPLETED || !!a.completedAt || !!a.result);
   }
   if (dashboardActivityUserFilter !== 'ALL') {
     filteredActivities = filteredActivities.filter(a => a.userId === dashboardActivityUserFilter);
@@ -1870,6 +2065,43 @@ export default function CrmView() {
   }
   if (dashboardActivityContactFilter !== 'ALL') {
     filteredActivities = filteredActivities.filter(a => a.contactId === dashboardActivityContactFilter);
+  }
+  if (activitiesFilters.activityType) {
+    filteredActivities = filteredActivities.filter(a => {
+      if (activitiesFilters.activityType === ActivityType.CALL || activitiesFilters.activityType === ActivityType.LLAMADA) {
+        return a.activityType === ActivityType.CALL || a.activityType === ActivityType.LLAMADA;
+      }
+      return a.activityType === activitiesFilters.activityType;
+    });
+  }
+  if (activitiesFilters.result) {
+    filteredActivities = filteredActivities.filter(a => a.result === activitiesFilters.result);
+  }
+  if (activitiesFilters.startDate) {
+    const [y, m, d] = activitiesFilters.startDate.split('-').map(Number);
+    const fromT = new Date(y, m - 1, d, 0, 0, 0, 0).getTime();
+    filteredActivities = filteredActivities.filter(a => a.createdAt && new Date(a.createdAt).getTime() >= fromT);
+  }
+  if (activitiesFilters.endDate) {
+    const [y, m, d] = activitiesFilters.endDate.split('-').map(Number);
+    const toT = new Date(y, m - 1, d, 23, 59, 59, 999).getTime();
+    filteredActivities = filteredActivities.filter(a => a.createdAt && new Date(a.createdAt).getTime() <= toT);
+  }
+  if (activitiesFilters.completedAtFrom) {
+    const [y, m, d] = activitiesFilters.completedAtFrom.split('-').map(Number);
+    const fromT = new Date(y, m - 1, d, 0, 0, 0, 0).getTime();
+    filteredActivities = filteredActivities.filter(a => {
+      const compDate = a.completedAt || (a.status === ActivityStatus.COMPLETED ? a.updatedAt : null);
+      return compDate && new Date(compDate).getTime() >= fromT;
+    });
+  }
+  if (activitiesFilters.completedAtTo) {
+    const [y, m, d] = activitiesFilters.completedAtTo.split('-').map(Number);
+    const toT = new Date(y, m - 1, d, 23, 59, 59, 999).getTime();
+    filteredActivities = filteredActivities.filter(a => {
+      const compDate = a.completedAt || (a.status === ActivityStatus.COMPLETED ? a.updatedAt : null);
+      return compDate && new Date(compDate).getTime() <= toT;
+    });
   }
   if (dashboardActivityDateFilter !== 'ALL') {
     const now = new Date();
@@ -1888,10 +2120,12 @@ export default function CrmView() {
       if (dashboardActivityDateFilter === 'WEEK' && (t < today0 || t > week1)) return false;
       if (dashboardActivityDateFilter === 'RANGE') {
         if (dashboardActivityRangeFrom) {
-          if (t < new Date(dashboardActivityRangeFrom + 'T00:00:00.000Z').getTime()) return false;
+          const [y, m, d] = dashboardActivityRangeFrom.split('-').map(Number);
+          if (t < new Date(y, m - 1, d, 0, 0, 0, 0).getTime()) return false;
         }
         if (dashboardActivityRangeTo) {
-          if (t > new Date(dashboardActivityRangeTo + 'T23:59:59.999Z').getTime()) return false;
+          const [y, m, d] = dashboardActivityRangeTo.split('-').map(Number);
+          if (t > new Date(y, m - 1, d, 23, 59, 59, 999).getTime()) return false;
         }
         if (!dashboardActivityRangeFrom && !dashboardActivityRangeTo) return false;
       }
@@ -2177,8 +2411,13 @@ export default function CrmView() {
     );
   };
 
-  const paginatedAccounts = filteredAccounts.slice((accountsPage - 1) * ITEMS_PER_PAGE, accountsPage * ITEMS_PER_PAGE);
-  const paginatedContacts = filteredContacts.slice((contactsPage - 1) * ITEMS_PER_PAGE, contactsPage * ITEMS_PER_PAGE);
+  const totalAccountsPages = Math.max(1, Math.ceil(filteredAccounts.length / ITEMS_PER_PAGE));
+  const safeAccountsPage = Math.min(accountsPage, totalAccountsPages);
+  const totalContactsPages = Math.max(1, Math.ceil(filteredContacts.length / ITEMS_PER_PAGE));
+  const safeContactsPage = Math.min(contactsPage, totalContactsPages);
+
+  const paginatedAccounts = filteredAccounts.slice((safeAccountsPage - 1) * ITEMS_PER_PAGE, safeAccountsPage * ITEMS_PER_PAGE);
+  const paginatedContacts = filteredContacts.slice((safeContactsPage - 1) * ITEMS_PER_PAGE, safeContactsPage * ITEMS_PER_PAGE);
 
   return (
       <div className="p-4 md:p-8 w-full max-w-7xl mx-auto min-h-full relative font-sans">
@@ -2543,7 +2782,13 @@ export default function CrmView() {
   
                   <select 
                     value={dashboardActivityStatusFilter}
-                    onChange={(e) => setDashboardActivityStatusFilter(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setDashboardActivityStatusFilter(val);
+                      if (val === 'PLANNED' && (activitiesFilters.result || activitiesFilters.completedAtFrom || activitiesFilters.completedAtTo)) {
+                        setActivitiesFilters(prev => ({ ...prev, result: '', completedAtFrom: '', completedAtTo: '' }));
+                      }
+                    }}
                     className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm font-medium text-slate-600 focus:outline-none focus:ring-2 focus:ring-[#001c3a]/20 cursor-pointer shadow-sm"
                   >
                     <option value="ALL">Todas las actividades</option>
@@ -2648,7 +2893,18 @@ export default function CrmView() {
                         <option value={ActivityType.TASK}>Tarea Genérica</option>
                       </select>
   
-                      <select value={activitiesFilters.result} onChange={(e) => setActivitiesFilters({...activitiesFilters, result: e.target.value})} className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm font-medium text-slate-600 focus:outline-none focus:ring-2 focus:ring-[#001c3a]/20 cursor-pointer shadow-sm flex-1 min-w-[150px]">
+                      <select
+                        value={activitiesFilters.result}
+                        onChange={(e) => {
+                          const newResult = e.target.value;
+                          setActivitiesFilters({ ...activitiesFilters, result: newResult });
+                          // Las actividades con resultado ya fueron completadas; cambiamos automáticamente de 'Planeadas' a 'ALL' para que se muestren todas
+                          if (newResult && dashboardActivityStatusFilter === 'PLANNED') {
+                            setDashboardActivityStatusFilter('ALL');
+                          }
+                        }}
+                        className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm font-medium text-slate-600 focus:outline-none focus:ring-2 focus:ring-[#001c3a]/20 cursor-pointer shadow-sm flex-1 min-w-[150px]"
+                      >
                         <option value="">Resultado: Todos</option>
                         {ACTIVITY_RESULT_OPTIONS.map(opt => (
                           <option key={opt.value} value={opt.value}>{opt.label}</option>
@@ -2664,9 +2920,31 @@ export default function CrmView() {
   
                       <div className="flex items-center bg-white border border-slate-200 rounded-xl h-10 px-3 shadow-sm gap-2">
                         <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Comp.:</span>
-                        <input type="date" value={activitiesFilters.completedAtFrom} onChange={(e) => setActivitiesFilters({...activitiesFilters, completedAtFrom: e.target.value})} className="w-28 text-sm bg-transparent focus:outline-none text-slate-700 font-medium" />
+                        <input
+                          type="date"
+                          value={activitiesFilters.completedAtFrom}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setActivitiesFilters({ ...activitiesFilters, completedAtFrom: val });
+                            if (val && dashboardActivityStatusFilter === 'PLANNED') {
+                              setDashboardActivityStatusFilter('ALL');
+                            }
+                          }}
+                          className="w-28 text-sm bg-transparent focus:outline-none text-slate-700 font-medium"
+                        />
                         <span className="text-slate-300">-</span>
-                        <input type="date" value={activitiesFilters.completedAtTo} onChange={(e) => setActivitiesFilters({...activitiesFilters, completedAtTo: e.target.value})} className="w-28 text-sm bg-transparent focus:outline-none text-slate-700 font-medium" />
+                        <input
+                          type="date"
+                          value={activitiesFilters.completedAtTo}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setActivitiesFilters({ ...activitiesFilters, completedAtTo: val });
+                            if (val && dashboardActivityStatusFilter === 'PLANNED') {
+                              setDashboardActivityStatusFilter('ALL');
+                            }
+                          }}
+                          className="w-28 text-sm bg-transparent focus:outline-none text-slate-700 font-medium"
+                        />
                       </div>
                 </div>
               )}
@@ -2680,7 +2958,53 @@ export default function CrmView() {
             </div>
           ) : (
             <div className="overflow-x-auto custom-scrollbar">
-              <table className="w-full text-left border-collapse table-fixed min-w-[1150px]">
+              {isBulkSelectionModeActivities && (
+                <div className="px-4 py-2.5 bg-blue-50/80 border-b border-blue-200/80 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2 text-blue-900 font-medium">
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-blue-600 text-white font-bold">
+                      {selectedActivities.size} / {filteredActivities.length}
+                    </span>
+                    <span>seleccionadas</span>
+                    <span className="hidden md:inline-block text-blue-700/80 ml-2">
+                      💡 <strong>Shift + Clic</strong> entre dos filas para seleccionar todo el rango de golpe
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-bold text-slate-500 uppercase mr-1">Selección rápida:</span>
+                    {[10, 25, 50, 100].map(qty => (
+                      <button
+                        key={qty}
+                        type="button"
+                        onClick={() => addBatchToSelection(filteredActivities, selectedActivities, setSelectedActivities, setLastSelectedActivityId, qty, 0)}
+                        disabled={selectedActivities.size >= filteredActivities.length}
+                        className="px-2.5 py-1 rounded-md bg-white border border-blue-200 text-blue-700 font-bold hover:bg-blue-100 disabled:opacity-40 transition-colors shadow-2xs cursor-pointer"
+                        title={`Sumar ${qty} actividades más a la selección`}
+                      >
+                        +{qty}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={toggleAllFilteredActivities}
+                      className="px-2.5 py-1 rounded-md bg-blue-600 text-white font-bold hover:bg-blue-700 transition-colors shadow-2xs cursor-pointer"
+                    >
+                      {selectedActivities.size === filteredActivities.length && filteredActivities.length > 0
+                        ? 'Deseleccionar todas'
+                        : `Todas (${filteredActivities.length})`}
+                    </button>
+                    {selectedActivities.size > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => { setSelectedActivities(new Set()); setLastSelectedActivityId(null); }}
+                        className="px-2.5 py-1 rounded-md bg-white border border-slate-300 text-slate-600 font-semibold hover:bg-slate-100 transition-colors cursor-pointer"
+                      >
+                        Limpiar
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+              <table className={`w-full text-left border-collapse table-fixed min-w-[1150px] ${isBulkSelectionModeActivities ? 'select-none' : ''}`}>
                 <thead>
                   <tr className="bg-slate-50 text-slate-600 text-xs uppercase tracking-wider font-bold">
                     {isBulkSelectionModeActivities && (
@@ -2703,7 +3027,6 @@ export default function CrmView() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  <AnimatePresence>
                     {filteredActivities.length > 0 ? (
                       filteredActivities.map((act, actIdx) => {
                         const isExpanded = expandedDashboardActivityId === act.id;
@@ -2711,16 +3034,15 @@ export default function CrmView() {
                         const theme = getActivityColorTheme(timeStatus, isExpanded);
                         return (
                           <React.Fragment key={act.id || `act-${actIdx}`}>
-                            <motion.tr 
-                              initial={{ opacity: 0 }} animate={{ opacity: 1 }}
+                            <tr 
                               className={`cursor-pointer transition-colors group ${
                                 isBulkSelectionModeActivities && selectedActivities.has(act.id)
                                   ? 'bg-blue-50/90 border-blue-300 ring-1 ring-blue-400/30'
                                   : isExpanded ? theme.expandedRow : theme.unselectedRow
                               }`}
-                              onClick={() => {
+                              onClick={(e) => {
                                 if (isBulkSelectionModeActivities) {
-                                  toggleActivitySelection(act.id);
+                                  toggleActivitySelection(act.id, e.shiftKey);
                                 } else {
                                   setExpandedDashboardActivityId(isExpanded ? null : act.id);
                                 }
@@ -2728,11 +3050,21 @@ export default function CrmView() {
                               onDoubleClick={(e) => { e.stopPropagation(); !isBulkSelectionModeActivities && setRecord360({ id: act.id, type: 'activity', accountId: act.accountId }); }}
                             >
                               {isBulkSelectionModeActivities && (
-                                <td className="p-3.5 text-center align-middle" onClick={e => e.stopPropagation()}>
+                                <td
+                                  className="p-3.5 text-center align-middle"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggleActivitySelection(act.id, e.shiftKey);
+                                  }}
+                                >
                                   <input
                                     type="checkbox"
                                     checked={selectedActivities.has(act.id)}
-                                    onChange={() => toggleActivitySelection(act.id)}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      toggleActivitySelection(act.id, e.shiftKey);
+                                    }}
+                                    onChange={() => {}}
                                     className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
                                   />
                                 </td>
@@ -2791,6 +3123,20 @@ export default function CrmView() {
                                         <div className={theme.dateBadge} title={`Fecha ${theme.datePrefix}`}>
                                           <Calendar size={12} className={`${theme.dateIcon} shrink-0`} />
                                           <span>{theme.datePrefix}: {parsePlannedDate(act.plannedDate).toLocaleDateString()}</span>
+                                        </div>
+                                      )}
+                                      {act.result && (
+                                        <div
+                                          className={`text-[11px] font-bold px-2 py-0.5 rounded-md border w-fit flex items-center gap-1 ${
+                                            act.result === ActivityResult.UNSUCCESSFUL || act.result === ActivityResult.NO_TARGET
+                                              ? 'bg-red-50 text-red-700 border-red-200'
+                                              : act.result === ActivityResult.INTERESTED || act.result === ActivityResult.SUCCESSFUL
+                                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                              : 'bg-amber-50 text-amber-800 border-amber-200'
+                                          }`}
+                                          title="Resultado de la actividad"
+                                        >
+                                          <span>Resultado: {getActivityResultLabel(act.result)}</span>
                                         </div>
                                       )}
                                     </div>
@@ -3132,7 +3478,7 @@ export default function CrmView() {
                                   )}
                                 </div>
                               </td>
-                            </motion.tr>
+                            </tr>
                             
                             {/* HISTORIAL Y DETALLES EXPANDIDOS */}
                             {isExpanded && (
@@ -3418,7 +3764,6 @@ export default function CrmView() {
                     ) : (
                       <tr><td colSpan={isBulkSelectionModeActivities ? 8 : 7} className="p-10 text-center text-slate-400 text-sm">No se encontraron actividades pendientes.</td></tr>
                     )}
-                  </AnimatePresence>
                 </tbody>
               </table>
             </div>
@@ -4337,7 +4682,7 @@ export default function CrmView() {
           </AnimatePresence>
 
           {/* LOADING STATE */}
-          {isLoading && (accounts.length === 0 || contacts.length === 0) ? (
+          {isLoading && (activeTab === 'accounts' ? accounts.length === 0 : contacts.length === 0) ? (
             <div className="p-16 flex flex-col items-center justify-center text-slate-400">
               <RefreshCw size={32} className="animate-spin mb-4 text-[#001c3a]/50" />
               <p className="font-medium text-sm">Cargando datos comerciales...</p>
@@ -4348,7 +4693,61 @@ export default function CrmView() {
             {/* DATA TABLE: ACCOUNTS */}
             {activeTab === 'accounts' && (
               <>
-              <table className="w-full text-left border-collapse min-w-[600px]">
+              {isBulkSelectionMode && (
+                <div className="px-5 py-2.5 bg-blue-50/80 border-b border-blue-200/80 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2 text-blue-900 font-medium">
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#001c3a] text-white font-bold">
+                      {selectedAccounts.size} / {filteredAccounts.length}
+                    </span>
+                    <span>empresas seleccionadas</span>
+                    <span className="hidden md:inline-block text-blue-700/80 ml-2">
+                      💡 <strong>Shift + Clic</strong> entre dos filas para seleccionar todo el rango de golpe
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-bold text-slate-500 uppercase mr-1">Selección rápida:</span>
+                    <button
+                      type="button"
+                      onClick={togglePageAccounts}
+                      className="px-2.5 py-1 rounded-md bg-white border border-blue-200 text-blue-700 font-bold hover:bg-blue-100 transition-colors shadow-2xs cursor-pointer"
+                      title="Seleccionar o deseleccionar las empresas de esta página"
+                    >
+                      Página actual ({paginatedAccounts.length})
+                    </button>
+                    {[10, 25, 50, 100].map(qty => (
+                      <button
+                        key={qty}
+                        type="button"
+                        onClick={() => addBatchToSelection(filteredAccounts, selectedAccounts, setSelectedAccounts, setLastSelectedAccountId, qty, (accountsPage - 1) * ITEMS_PER_PAGE)}
+                        disabled={selectedAccounts.size >= filteredAccounts.length}
+                        className="px-2.5 py-1 rounded-md bg-white border border-blue-200 text-blue-700 font-bold hover:bg-blue-100 disabled:opacity-40 transition-colors shadow-2xs cursor-pointer"
+                        title={`Sumar ${qty} empresas más a la selección`}
+                      >
+                        +{qty}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={toggleAllFilteredAccounts}
+                      className="px-2.5 py-1 rounded-md bg-[#001c3a] text-white font-bold hover:bg-[#001c3a]/90 transition-colors shadow-2xs cursor-pointer"
+                    >
+                      {selectedAccounts.size === filteredAccounts.length && filteredAccounts.length > 0
+                        ? 'Deseleccionar todas'
+                        : `Todas (${filteredAccounts.length})`}
+                    </button>
+                    {selectedAccounts.size > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => { setSelectedAccounts(new Set()); setLastSelectedAccountId(null); }}
+                        className="px-2.5 py-1 rounded-md bg-white border border-slate-300 text-slate-600 font-semibold hover:bg-slate-100 transition-colors cursor-pointer"
+                      >
+                        Limpiar
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+              <table className={`w-full text-left border-collapse min-w-[600px] ${isBulkSelectionMode ? 'select-none' : ''}`}>
                 <thead>
                   <tr className="bg-slate-50 text-slate-500 text-xs uppercase tracking-wider font-bold">
                     {isBulkSelectionMode && (
@@ -4390,7 +4789,6 @@ export default function CrmView() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  <AnimatePresence>
                     {filteredAccounts.length > 0 ? (
                       paginatedAccounts.map((acc, idx) => {
                         const accActivities = activities.filter(a => a.accountId === acc.id);
@@ -4398,11 +4796,10 @@ export default function CrmView() {
                         const completedCount = accActivities.filter(a => a.status === ActivityStatus.COMPLETED || !!a.completedAt).length;
                         
                         return (
-                        <motion.tr 
+                        <tr 
                           key={acc.id}
                           id={`account-row-${acc.id}`}
-                          initial={{ opacity: 0 }} animate={{ opacity: 1 }}
-                          onClick={() => isBulkSelectionMode ? toggleAccountSelection(acc.id) : null}
+                          onClick={(e) => isBulkSelectionMode ? toggleAccountSelection(acc.id, e.shiftKey) : null}
                           className={`transition-all duration-300 group ${
                             highlightedAccountId === acc.id
                               ? 'bg-blue-100/70 border-blue-400 ring-2 ring-blue-500 shadow-md'
@@ -4413,10 +4810,20 @@ export default function CrmView() {
                           onDoubleClick={() => !isBulkSelectionMode && setRecord360({ id: acc.id, type: 'account', accountId: acc.id })}
                         >
                           {isBulkSelectionMode && (
-                            <td className="p-5 text-center" onClick={(e) => e.stopPropagation()}>
+                            <td
+                              className="p-5 text-center"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleAccountSelection(acc.id, e.shiftKey);
+                              }}
+                            >
                               <input type="checkbox" className="w-4 h-4 rounded text-[#001c3a] focus:ring-[#001c3a] border-slate-300 cursor-pointer"
                                 checked={selectedAccounts.has(acc.id)}
-                                onChange={() => toggleAccountSelection(acc.id)}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleAccountSelection(acc.id, e.shiftKey);
+                                }}
+                                onChange={() => {}}
                               />
                             </td>
                           )}
@@ -4509,13 +4916,12 @@ export default function CrmView() {
                               </button>
                             </div>
                           </td>
-                        </motion.tr>
+                        </tr>
                         );
                       })
                     ) : (
                       <tr><td colSpan={8} className="p-10 text-center text-slate-400 text-sm">No se encontraron empresas.</td></tr>
                     )}
-                  </AnimatePresence>
                 </tbody>
               </table>
               
@@ -4523,18 +4929,18 @@ export default function CrmView() {
               {filteredAccounts.length > ITEMS_PER_PAGE && (
                 <div className="flex justify-between items-center p-4 border-t border-slate-200 bg-slate-50 sticky bottom-0 z-10 shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.05)]">
                   <button 
-                    onClick={() => setAccountsPage(p => Math.max(1, p - 1))} 
-                    disabled={accountsPage === 1}
+                    onClick={() => setAccountsPage(Math.max(1, safeAccountsPage - 1))} 
+                    disabled={safeAccountsPage === 1}
                     className="px-4 py-2 bg-white border border-slate-300 rounded-lg text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 transition-colors shadow-sm"
                   >
                     Anterior
                   </button>
                   <span className="text-sm text-slate-500 font-medium">
-                    Página {accountsPage} de {Math.ceil(filteredAccounts.length / ITEMS_PER_PAGE)}
+                    Página {safeAccountsPage} de {totalAccountsPages}
                   </span>
                   <button 
-                    onClick={() => setAccountsPage(p => Math.min(Math.ceil(filteredAccounts.length / ITEMS_PER_PAGE), p + 1))} 
-                    disabled={accountsPage === Math.ceil(filteredAccounts.length / ITEMS_PER_PAGE)}
+                    onClick={() => setAccountsPage(Math.min(totalAccountsPages, safeAccountsPage + 1))} 
+                    disabled={safeAccountsPage === totalAccountsPages}
                     className="px-4 py-2 bg-white border border-slate-300 rounded-lg text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 transition-colors shadow-sm"
                   >
                     Siguiente
@@ -4547,7 +4953,61 @@ export default function CrmView() {
             {/* DATA TABLE: CONTACTS */}
             {activeTab === 'contacts' && (
               <>
-              <table className="w-full text-left border-collapse">
+              {isBulkSelectionModeContacts && (
+                <div className="px-4 py-2.5 bg-blue-50/80 border-b border-blue-200/80 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2 text-blue-900 font-medium">
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#001c3a] text-white font-bold">
+                      {selectedContacts.size} / {filteredContacts.length}
+                    </span>
+                    <span>contactos seleccionados</span>
+                    <span className="hidden md:inline-block text-blue-700/80 ml-2">
+                      💡 <strong>Shift + Clic</strong> entre dos filas para seleccionar todo el rango de golpe
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-bold text-slate-500 uppercase mr-1">Selección rápida:</span>
+                    <button
+                      type="button"
+                      onClick={togglePageContacts}
+                      className="px-2.5 py-1 rounded-md bg-white border border-blue-200 text-blue-700 font-bold hover:bg-blue-100 transition-colors shadow-2xs cursor-pointer"
+                      title="Seleccionar o deseleccionar los contactos de esta página"
+                    >
+                      Página actual ({paginatedContacts.length})
+                    </button>
+                    {[10, 25, 50, 100].map(qty => (
+                      <button
+                        key={qty}
+                        type="button"
+                        onClick={() => addBatchToSelection(filteredContacts, selectedContacts, setSelectedContacts, setLastSelectedContactId, qty, (contactsPage - 1) * ITEMS_PER_PAGE)}
+                        disabled={selectedContacts.size >= filteredContacts.length}
+                        className="px-2.5 py-1 rounded-md bg-white border border-blue-200 text-blue-700 font-bold hover:bg-blue-100 disabled:opacity-40 transition-colors shadow-2xs cursor-pointer"
+                        title={`Sumar ${qty} contactos más a la selección`}
+                      >
+                        +{qty}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={toggleAllFilteredContacts}
+                      className="px-2.5 py-1 rounded-md bg-[#001c3a] text-white font-bold hover:bg-[#001c3a]/90 transition-colors shadow-2xs cursor-pointer"
+                    >
+                      {selectedContacts.size === filteredContacts.length && filteredContacts.length > 0
+                        ? 'Deseleccionar todos'
+                        : `Todos (${filteredContacts.length})`}
+                    </button>
+                    {selectedContacts.size > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => { setSelectedContacts(new Set()); setLastSelectedContactId(null); }}
+                        className="px-2.5 py-1 rounded-md bg-white border border-slate-300 text-slate-600 font-semibold hover:bg-slate-100 transition-colors cursor-pointer"
+                      >
+                        Limpiar
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+              <table className={`w-full text-left border-collapse ${isBulkSelectionModeContacts ? 'select-none' : ''}`}>
                 <thead>
                   <tr className="bg-slate-50 text-slate-500 text-xs uppercase tracking-wider font-bold">
                     <th className="w-10 px-3 py-3.5 border-b border-slate-200 text-center">
@@ -4582,7 +5042,6 @@ export default function CrmView() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  <AnimatePresence>
                     {filteredContacts.length > 0 ? (
                       paginatedContacts.map((contact) => {
                         const contactDealIds = new Set(deals.filter(d => d.contactId === contact.id).map(d => d.id));
@@ -4593,13 +5052,11 @@ export default function CrmView() {
                         const isExpanded = expandedContactId === contact.id;
                         return (
                           <React.Fragment key={contact.id}>
-                            <motion.tr 
+                            <tr 
                               id={`contact-row-${contact.id}`}
-                              initial={{ opacity: 0 }} 
-                              animate={{ opacity: 1 }}
-                              onClick={() => {
+                              onClick={(e) => {
                                 if (isBulkSelectionModeContacts) {
-                                  toggleContactSelection(contact.id);
+                                  toggleContactSelection(contact.id, e.shiftKey);
                                 } else {
                                   setExpandedContactId(prev => prev === contact.id ? null : contact.id);
                                 }
@@ -4631,10 +5088,20 @@ export default function CrmView() {
 
                               {/* Bulk Selection Checkbox */}
                               {isBulkSelectionModeContacts && (
-                                <td className="w-10 px-2 py-3 text-center" onClick={(e) => e.stopPropagation()}>
+                                <td
+                                  className="w-10 px-2 py-3 text-center"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggleContactSelection(contact.id, e.shiftKey);
+                                  }}
+                                >
                                   <input type="checkbox" className="w-4 h-4 rounded text-[#001c3a] focus:ring-[#001c3a] border-slate-300 cursor-pointer"
                                     checked={selectedContacts.has(contact.id)}
-                                    onChange={() => toggleContactSelection(contact.id)}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      toggleContactSelection(contact.id, e.shiftKey);
+                                    }}
+                                    onChange={() => {}}
                                   />
                                 </td>
                               )}
@@ -4836,7 +5303,7 @@ export default function CrmView() {
                                   </button>
                                 </div>
                               </td>
-                            </motion.tr>
+                            </tr>
 
                             {/* DESGLOSE DEL CONTACTO AL HACER CLIC */}
                             {isExpanded && (
@@ -5134,7 +5601,6 @@ export default function CrmView() {
                     ) : (
                       <tr><td colSpan={isBulkSelectionModeContacts ? 10 : 9} className="p-10 text-center text-slate-400 text-sm">No se encontraron contactos.</td></tr>
                     )}
-                  </AnimatePresence>
                 </tbody>
               </table>
               
@@ -5142,18 +5608,18 @@ export default function CrmView() {
               {filteredContacts.length > ITEMS_PER_PAGE && (
                 <div className="flex justify-between items-center p-4 border-t border-slate-200 bg-slate-50 sticky bottom-0 z-10 shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.05)]">
                   <button 
-                    onClick={() => setContactsPage(p => Math.max(1, p - 1))} 
-                    disabled={contactsPage === 1}
+                    onClick={() => setContactsPage(Math.max(1, safeContactsPage - 1))} 
+                    disabled={safeContactsPage === 1}
                     className="px-4 py-2 bg-white border border-slate-300 rounded-lg text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 transition-colors shadow-sm"
                   >
                     Anterior
                   </button>
                   <span className="text-sm text-slate-500 font-medium">
-                    Página {contactsPage} de {Math.ceil(filteredContacts.length / ITEMS_PER_PAGE)}
+                    Página {safeContactsPage} de {totalContactsPages}
                   </span>
                   <button 
-                    onClick={() => setContactsPage(p => Math.min(Math.ceil(filteredContacts.length / ITEMS_PER_PAGE), p + 1))} 
-                    disabled={contactsPage === Math.ceil(filteredContacts.length / ITEMS_PER_PAGE)}
+                    onClick={() => setContactsPage(Math.min(totalContactsPages, safeContactsPage + 1))} 
+                    disabled={safeContactsPage === totalContactsPages}
                     className="px-4 py-2 bg-white border border-slate-300 rounded-lg text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 transition-colors shadow-sm"
                   >
                     Siguiente
@@ -5968,123 +6434,126 @@ export default function CrmView() {
             </motion.div>
           </div>
         )}
-        {showQuotationModal && (
-          <CreateQuotationModal
-            key="quotation-modal"
-            deal={creatingQuotationForDeal}
-            deals={deals}
-            onClose={() => { setShowQuotationModal(false); setCreatingQuotationForDeal(null); }}
-            onSuccess={(id) => {
-              setShowQuotationModal(false);
-              setCreatingQuotationForDeal(null);
-              fetchData();
-              setActiveTab('quotations');
-              setViewingQuotationId(id);
-            }}
+      </AnimatePresence>
 
-          />
-        )}
-        <Record360Modal
-          key="record360-modal"
-          focus={record360}
-          onClose={() => setRecord360(null)}
-          onNavigate={(type, id) => {
-            const prevRecord = record360;
-            setRecord360(null);
-            switch (type) {
-              case 'account': {
-                setActiveTab('accounts');
-                const targetId = id;
-                const filteredIdx = filteredAccounts.findIndex(a => a.id === targetId);
-                if (filteredIdx !== -1) {
-                  setAccountsPage(Math.floor(filteredIdx / ITEMS_PER_PAGE) + 1);
-                } else {
-                  setAccountsFilters({ name: '', cif: '', sector: '', sectors: [], city: '', email: '', phone: '', activityStatus: 'ALL', startDate: '', endDate: '', orderBy: 'createdAt', orderDir: 'desc' });
-                  setSearchQuery('');
-                  const allIdx = accounts.findIndex(a => a.id === targetId);
-                  if (allIdx !== -1) {
-                    setAccountsPage(Math.floor(allIdx / ITEMS_PER_PAGE) + 1);
-                  }
-                }
-                setHighlightedAccountId(targetId);
-                setTimeout(() => setHighlightedAccountId(null), 3500);
-                break;
-              }
-              case 'contact': {
-                setActiveTab('contacts');
-                const targetId = id;
-                const filteredIdx = filteredContacts.findIndex(c => c.id === targetId);
-                if (filteredIdx !== -1) {
-                  setContactsPage(Math.floor(filteredIdx / ITEMS_PER_PAGE) + 1);
-                } else {
-                  setContactsFilters({ name: '', email: '', phone: '', position: '', accountId: '', sector: '', sectors: [], startDate: '', endDate: '', activityStatus: 'ALL', commercialStatus: 'ALL', orderBy: 'createdAt', orderDir: 'desc' });
-                  setSearchQuery('');
-                  const allIdx = contacts.findIndex(c => c.id === targetId);
-                  if (allIdx !== -1) {
-                    setContactsPage(Math.floor(allIdx / ITEMS_PER_PAGE) + 1);
-                  }
-                }
-                setExpandedContactId(targetId);
-                setHighlightedContactId(targetId);
-                setTimeout(() => setHighlightedContactId(null), 3500);
-                break;
-              }
-              case 'deal':
-                setActiveTab('deals');
-                const deal = deals.find(d => d.id === id);
-                if (deal) {
-                  setViewingDeal(deal);
-                  setHighlightedDealId(deal.id);
-                  if (prevRecord?.type === 'activity') {
-                    setHighlightedActivityId(prevRecord.id);
-                    setTimeout(() => setHighlightedActivityId(null), 3000);
-                  }
-                }
-                break;
-              case 'quotation':
-                setActiveTab('quotations');
-                setViewingQuotationId(id);
-                break;
-              case 'activity':
-                setActiveTab('dashboard');
-                setExpandedDashboardActivityId(id);
-                setHighlightedActivityId(id);
-                setTimeout(() => setHighlightedActivityId(null), 3500);
-                break;
-            }
+      {showQuotationModal && (
+        <CreateQuotationModal
+          key="quotation-modal"
+          deal={creatingQuotationForDeal}
+          deals={deals}
+          onClose={() => { setShowQuotationModal(false); setCreatingQuotationForDeal(null); }}
+          onSuccess={(id) => {
+            setShowQuotationModal(false);
+            setCreatingQuotationForDeal(null);
+            fetchData();
+            setActiveTab('quotations');
+            setViewingQuotationId(id);
           }}
         />
+      )}
 
-        <BulkActivityModal
-          key="bulk-activity-modal"
-          isOpen={showBulkActivityModal}
-          onClose={() => setShowBulkActivityModal(false)}
-          onSubmit={handleBulkSubmit}
-          users={users}
-          currentUserId={user?.id || ''}
+      <Record360Modal
+        key="record360-modal"
+        focus={record360}
+        onClose={() => setRecord360(null)}
+        onNavigate={(type, id) => {
+          const prevRecord = record360;
+          setRecord360(null);
+          switch (type) {
+            case 'account': {
+              setActiveTab('accounts');
+              const targetId = id;
+              const filteredIdx = filteredAccounts.findIndex(a => a.id === targetId);
+              if (filteredIdx !== -1) {
+                setAccountsPage(Math.floor(filteredIdx / ITEMS_PER_PAGE) + 1);
+              } else {
+                setAccountsFilters({ name: '', cif: '', sector: '', sectors: [], city: '', email: '', phone: '', activityStatus: 'ALL', startDate: '', endDate: '', orderBy: 'createdAt', orderDir: 'desc' });
+                setSearchQuery('');
+                const allIdx = accounts.findIndex(a => a.id === targetId);
+                if (allIdx !== -1) {
+                  setAccountsPage(Math.floor(allIdx / ITEMS_PER_PAGE) + 1);
+                }
+              }
+              setHighlightedAccountId(targetId);
+              setTimeout(() => setHighlightedAccountId(null), 3500);
+              break;
+            }
+            case 'contact': {
+              setActiveTab('contacts');
+              const targetId = id;
+              const filteredIdx = filteredContacts.findIndex(c => c.id === targetId);
+              if (filteredIdx !== -1) {
+                setContactsPage(Math.floor(filteredIdx / ITEMS_PER_PAGE) + 1);
+              } else {
+                setContactsFilters({ name: '', email: '', phone: '', position: '', accountId: '', sector: '', sectors: [], startDate: '', endDate: '', activityStatus: 'ALL', commercialStatus: 'ALL', orderBy: 'createdAt', orderDir: 'desc' });
+                setSearchQuery('');
+                const allIdx = contacts.findIndex(c => c.id === targetId);
+                if (allIdx !== -1) {
+                  setContactsPage(Math.floor(allIdx / ITEMS_PER_PAGE) + 1);
+                }
+              }
+              setExpandedContactId(targetId);
+              setHighlightedContactId(targetId);
+              setTimeout(() => setHighlightedContactId(null), 3500);
+              break;
+            }
+            case 'deal':
+              setActiveTab('deals');
+              const deal = deals.find(d => d.id === id);
+              if (deal) {
+                setViewingDeal(deal);
+                setHighlightedDealId(deal.id);
+                if (prevRecord?.type === 'activity') {
+                  setHighlightedActivityId(prevRecord.id);
+                  setTimeout(() => setHighlightedActivityId(null), 3000);
+                }
+              }
+              break;
+            case 'quotation':
+              setActiveTab('quotations');
+              setViewingQuotationId(id);
+              break;
+            case 'activity':
+              setActiveTab('dashboard');
+              setExpandedDashboardActivityId(id);
+              setHighlightedActivityId(id);
+              setTimeout(() => setHighlightedActivityId(null), 3500);
+              break;
+          }
+        }}
+      />
+
+      <BulkActivityModal
+        key="bulk-activity-modal"
+        isOpen={showBulkActivityModal}
+        onClose={() => setShowBulkActivityModal(false)}
+        onSubmit={handleBulkSubmit}
+        users={users}
+        currentUserId={user?.id || ''}
+      />
+
+      {showBulkRescheduleModal && (
+        <BulkRescheduleModal
+          key="bulk-reschedule-modal"
+          isOpen={showBulkRescheduleModal}
+          onClose={() => setShowBulkRescheduleModal(false)}
+          selectedCount={selectedActivities.size}
+          onSubmit={handleBulkReschedule}
         />
+      )}
 
-        {showBulkRescheduleModal && (
-          <BulkRescheduleModal
-            key="bulk-reschedule-modal"
-            isOpen={showBulkRescheduleModal}
-            onClose={() => setShowBulkRescheduleModal(false)}
-            selectedCount={selectedActivities.size}
-            onSubmit={handleBulkReschedule}
-          />
-        )}
+      {showBulkEditActivitiesModal && (
+        <BulkEditActivitiesModal
+          key="bulk-edit-modal"
+          isOpen={showBulkEditActivitiesModal}
+          onClose={() => setShowBulkEditActivitiesModal(false)}
+          selectedCount={selectedActivities.size}
+          users={users}
+          onSubmit={handleBulkEditActivities}
+        />
+      )}
 
-        {showBulkEditActivitiesModal && (
-          <BulkEditActivitiesModal
-            key="bulk-edit-modal"
-            isOpen={showBulkEditActivitiesModal}
-            onClose={() => setShowBulkEditActivitiesModal(false)}
-            selectedCount={selectedActivities.size}
-            users={users}
-            onSubmit={handleBulkEditActivities}
-          />
-        )}
-
+      <AnimatePresence>
         {showBulkDeleteConfirmModal && (
           <div key="bulk-delete-confirm-modal" className="fixed inset-0 z-[80] flex items-center justify-center p-4">
             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setShowBulkDeleteConfirmModal(false)} className="absolute inset-0 bg-slate-900/50 backdrop-blur-sm" />

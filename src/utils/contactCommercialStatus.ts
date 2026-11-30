@@ -8,8 +8,8 @@ export interface ParsedContactNotes {
 const TAG_REGEX = /^\[TAG:(CLIENTE|NO_LLAMAR|PROSPECTO)\]\s*/i;
 
 export function parseContactTagAndNotes(rawNotes?: string | null): ParsedContactNotes {
-  if (!rawNotes) {
-    return { explicitTag: null, cleanNotes: '' };
+  if (!rawNotes || typeof rawNotes !== 'string') {
+    return { explicitTag: null, cleanNotes: rawNotes ? String(rawNotes) : '' };
   }
   const match = rawNotes.match(TAG_REGEX);
   if (!match) {
@@ -20,7 +20,7 @@ export function parseContactTagAndNotes(rawNotes?: string | null): ParsedContact
     code === 'CLIENTE'
       ? 'CLIENT'
       : code === 'NO_LLAMAR'
-      ? 'DO_NOT_CALL'
+      ? 'NO_LLAMAR' === code ? 'DO_NOT_CALL' : 'PROSPECT'
       : 'PROSPECT';
   const cleanNotes = rawNotes.slice(match[0].length);
   return { explicitTag, cleanNotes };
@@ -94,32 +94,37 @@ export function getContactCommercialStatus(
   }
 
   // Automatic detection if not explicitly tagged
-  const hasWonDeal = deals.some(
-    (d) => d.contactId === contact.id && d.stage === 'WON'
-  );
-  if (hasWonDeal) {
-    return {
-      status: 'CLIENT',
-      isAuto: true,
-      label: 'Cliente (Negocio Ganado)',
-      shortLabel: 'Ya es Cliente',
-      cleanNotes,
-      explicitTag: null,
-    };
+  const contactId = contact?.id;
+  if (contactId && Array.isArray(deals)) {
+    const hasWonDeal = deals.some(
+      (d) => d && d.contactId === contactId && d.stage === 'WON'
+    );
+    if (hasWonDeal) {
+      return {
+        status: 'CLIENT',
+        isAuto: true,
+        label: 'Cliente (Negocio Ganado)',
+        shortLabel: 'Ya es Cliente',
+        cleanNotes,
+        explicitTag: null,
+      };
+    }
   }
 
-  const hasNoTargetActivity = activities.some(
-    (a) => a.contactId === contact.id && a.result === 'NO_TARGET'
-  );
-  if (hasNoTargetActivity) {
-    return {
-      status: 'DO_NOT_CALL',
-      isAuto: true,
-      label: 'No llamar (No Target)',
-      shortLabel: 'No llamar',
-      cleanNotes,
-      explicitTag: null,
-    };
+  if (contactId && Array.isArray(activities)) {
+    const hasNoTargetActivity = activities.some(
+      (a) => a && a.contactId === contactId && a.result === 'NO_TARGET'
+    );
+    if (hasNoTargetActivity) {
+      return {
+        status: 'DO_NOT_CALL',
+        isAuto: true,
+        label: 'No llamar (No Target)',
+        shortLabel: 'No llamar',
+        cleanNotes,
+        explicitTag: null,
+      };
+    }
   }
 
   return {

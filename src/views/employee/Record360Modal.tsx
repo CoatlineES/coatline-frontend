@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence } from 'motion/react';
 import {
   X,
   Building2,
@@ -32,14 +32,21 @@ interface Record360ModalProps {
   onNavigate: (type: 'account' | 'contact' | 'deal' | 'quotation' | 'activity', id: string) => void;
 }
 
-const parseDateSafe = (dateStr: string | null | undefined): Date | null => {
+const parseDateSafe = (dateStr: string | Date | null | undefined): Date | null => {
   if (!dateStr) return null;
-  if (dateStr.includes('T')) return new Date(dateStr);
+  if (dateStr instanceof Date) return isNaN(dateStr.getTime()) ? null : dateStr;
+  if (typeof dateStr !== 'string') return null;
+  if (dateStr.includes('T')) {
+    const d = new Date(dateStr);
+    return isNaN(d.getTime()) ? null : d;
+  }
   const parts = dateStr.split('-');
   if (parts.length === 3) {
-    return new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
+    const d = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
+    return isNaN(d.getTime()) ? null : d;
   }
-  return new Date(dateStr);
+  const d = new Date(dateStr);
+  return isNaN(d.getTime()) ? null : d;
 };
 
 export default function Record360Modal({ focus, onClose, onNavigate }: Record360ModalProps) {
@@ -86,8 +93,12 @@ export default function Record360Modal({ focus, onClose, onNavigate }: Record360
       }
 
       if (targetAccId) {
-        accData = await accountsService.get360(targetAccId);
-        setData(accData);
+        try {
+          accData = await accountsService.get360(targetAccId);
+          setData(accData);
+        } catch (accErr) {
+          console.warn('Could not fetch account 360 details:', accErr);
+        }
       }
       if (contactId) {
         try {
@@ -95,8 +106,12 @@ export default function Record360Modal({ focus, onClose, onNavigate }: Record360
           setContactDetails(cResult);
           // Si no teníamos accountId o no se cargó la cuenta, cargamos la 360 con el accountId del contacto
           if (!accData && cResult?.accountId) {
-            const fallbackAccData = await accountsService.get360(cResult.accountId);
-            setData(fallbackAccData);
+            try {
+              const fallbackAccData = await accountsService.get360(cResult.accountId);
+              setData(fallbackAccData);
+            } catch (fallbackErr) {
+              console.warn('Could not fetch fallback account 360 details:', fallbackErr);
+            }
           }
         } catch (e) {
           console.warn('Could not fetch extra contact details:', e);
@@ -576,7 +591,7 @@ export default function Record360Modal({ focus, onClose, onNavigate }: Record360
                             {deal.stage}
                           </span>
                           <span className="font-bold text-[#001c3a]">
-                            {deal.amount ? `${deal.amount.toLocaleString('es-ES')} €` : 'Sin importe'}
+                            {deal.amount != null && deal.amount !== '' ? `${Number(deal.amount).toLocaleString('es-ES')} €` : 'Sin importe'}
                           </span>
                         </div>
                       </div>
