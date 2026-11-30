@@ -73,7 +73,7 @@ export const exportActivitiesToExcel = async (data: any, filtersInfo: string) =>
   const metrics = data?.metrics || {};
 
   // ──────────────────────────────────────────────
-  // TALLY GLOBAL & PER-USER RESULT METRICS
+  // TALLY GLOBAL & PER-USER RESULT & STATUS METRICS
   // ──────────────────────────────────────────────
   const globalResultCounts: Record<string, number> = {
     NO_ANSWER: 0,
@@ -82,14 +82,62 @@ export const exportActivitiesToExcel = async (data: any, filtersInfo: string) =>
     SUCCESSFUL: 0,
     UNSUCCESSFUL: 0,
     NO_TARGET: 0,
-    NO_RESULT: 0
+    COMPLETED_NO_RESULT: 0,
+    PENDING_NO_RESULT: 0
   };
 
   const userResultMap: Record<string, Record<string, number>> = {};
 
+  const now = new Date();
+  const today0 = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+
+  let computedPlanned = 0;
+  let computedOverdue = 0;
+  let computedInProgress = 0;
+  let computedCompleted = 0;
+  let computedCompletedLate = 0;
+
+  const parseDateLocal = (dateStr?: string | null): Date | null => {
+    if (!dateStr) return null;
+    if (typeof dateStr === 'string' && !dateStr.includes('T')) {
+      const parts = dateStr.split('-');
+      if (parts.length === 3) {
+        return new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
+      }
+    }
+    const d = new Date(dateStr);
+    return isNaN(d.getTime()) ? null : d;
+  };
+
   activities.forEach((act: any) => {
-    const key = normalizeResultKey(act.result);
+    const isCompleted = act.status === 'COMPLETED' || !!act.completedAt;
+    const rawKey = normalizeResultKey(act.result);
+    const hasStandardResult = STANDARD_RESULTS.some(r => r.key === rawKey);
+
+    let key = rawKey;
+    if (!hasStandardResult) {
+      key = isCompleted ? 'COMPLETED_NO_RESULT' : 'PENDING_NO_RESULT';
+    }
+
     globalResultCounts[key] = (globalResultCounts[key] || 0) + 1;
+
+    if (isCompleted) {
+      computedCompleted++;
+      const pDate = parseDateLocal(act.plannedDate);
+      const cDate = parseDateLocal(act.completedAt || act.updatedAt);
+      if ((act.delayDays && act.delayDays > 0) || (pDate && cDate && cDate.getTime() > pDate.getTime() + 86400000)) {
+        computedCompletedLate++;
+      }
+    } else if (act.status === 'IN_PROGRESS') {
+      computedInProgress++;
+    } else {
+      const pDate = parseDateLocal(act.plannedDate);
+      if (pDate && pDate.getTime() < today0) {
+        computedOverdue++;
+      } else {
+        computedPlanned++;
+      }
+    }
 
     const userName = act.user?.name || 'Sin Asignar';
     if (!userResultMap[userName]) {
@@ -100,7 +148,8 @@ export const exportActivitiesToExcel = async (data: any, filtersInfo: string) =>
         SUCCESSFUL: 0,
         UNSUCCESSFUL: 0,
         NO_TARGET: 0,
-        NO_RESULT: 0
+        COMPLETED_NO_RESULT: 0,
+        PENDING_NO_RESULT: 0
       };
     }
     userResultMap[userName][key] = (userResultMap[userName][key] || 0) + 1;
@@ -110,11 +159,15 @@ export const exportActivitiesToExcel = async (data: any, filtersInfo: string) =>
   if (activities.length === 0 && metrics.resultDistribution) {
     Object.entries(metrics.resultDistribution).forEach(([k, count]: [string, any]) => {
       const norm = normalizeResultKey(k);
-      globalResultCounts[norm] = Number(count) || 0;
+      if (norm === 'NO_RESULT') {
+        globalResultCounts.PENDING_NO_RESULT = Number(count) || 0;
+      } else {
+        globalResultCounts[norm] = Number(count) || 0;
+      }
     });
   }
 
-  const totalActivitiesCount = activities.length || metrics.totalActivities || 0;
+  const totalActivitiesCount = activities.length > 0 ? activities.length : (metrics.totalActivities || 0);
   const totalWithResultCount = 
     globalResultCounts.NO_ANSWER +
     globalResultCounts.CALL_BACK +
@@ -123,7 +176,21 @@ export const exportActivitiesToExcel = async (data: any, filtersInfo: string) =>
     globalResultCounts.UNSUCCESSFUL +
     globalResultCounts.NO_TARGET;
 
-  const totalNoResultCount = globalResultCounts.NO_RESULT || Math.max(0, totalActivitiesCount - totalWithResultCount);
+  const dashboardDist = metrics.dashboardDistribution || {};
+  const plannedCount = activities.length > 0 ? computedPlanned : ((dashboardDist.planned || 0) + (dashboardDist.noDate || 0));
+  const overdueCount = activities.length > 0 ? computedOverdue : (dashboardDist.overdue || 0);
+  const inProgressCount = activities.length > 0 ? computedInProgress : (dashboardDist.inProgress || 0);
+  const completedCount = activities.length > 0 ? computedCompleted : (dashboardDist.completed || metrics.completedActivities || 0);
+
+  const completedWithoutResultCount = activities.length > 0
+    ? globalResultCounts.COMPLETED_NO_RESULT
+    : Math.max(0, completedCount - totalWithResultCount);
+
+  const pendingWithoutResultCount = activities.length > 0
+    ? globalResultCounts.PENDING_NO_RESULT
+    : Math.max(0, totalActivitiesCount - completedCount);
+
+  const totalCompletedReconciled = totalWithResultCount + completedWithoutResultCount;
 
   // ──────────────────────────────────────────────
   // HOJA 1: RESUMEN EJECUTIVO Y ANALÍTICA
@@ -182,31 +249,34 @@ export const exportActivitiesToExcel = async (data: any, filtersInfo: string) =>
   });
   kpiHeaderRow.height = 24;
 
-  const dashboardDist = metrics.dashboardDistribution || {};
-  const plannedCount = (dashboardDist.planned || 0) + (dashboardDist.noDate || 0);
-  const overdueCount = dashboardDist.overdue || 0;
-  const inProgressCount = dashboardDist.inProgress || 0;
-  const completedCount = dashboardDist.completed || metrics.completedActivities || 0;
+  const completionRatePct = totalActivitiesCount > 0
+    ? ((completedCount / totalActivitiesCount) * 100).toFixed(1)
+    : (metrics.completionRate || 0).toFixed(1);
+
+  const pendingTotalCount = plannedCount + overdueCount + inProgressCount;
+  const completedLateDisplay = activities.length > 0
+    ? computedCompletedLate
+    : Math.max(0, (metrics.delayedActivitiesCount || 0) - overdueCount);
 
   const kpiRowsData = [
     [
       'Total Actividades:', totalActivitiesCount, '',
-      'Planificadas:', plannedCount, totalActivitiesCount > 0 ? `${((plannedCount / totalActivitiesCount) * 100).toFixed(1)}%` : '0.0%'
+      'Planificadas (en fecha):', plannedCount, totalActivitiesCount > 0 ? `${((plannedCount / totalActivitiesCount) * 100).toFixed(1)}%` : '0.0%'
     ],
     [
       'Actividades Completadas:', completedCount, '',
-      'Vencidas:', overdueCount, totalActivitiesCount > 0 ? `${((overdueCount / totalActivitiesCount) * 100).toFixed(1)}%` : '0.0%'
+      'Pendientes Vencidas (hoy):', overdueCount, totalActivitiesCount > 0 ? `${((overdueCount / totalActivitiesCount) * 100).toFixed(1)}%` : '0.0%'
     ],
     [
-      'Tasa de Finalización:', `${(metrics.completionRate || 0).toFixed(1)}%`, '',
-      'En Curso:', inProgressCount, totalActivitiesCount > 0 ? `${((inProgressCount / totalActivitiesCount) * 100).toFixed(1)}%` : '0.0%'
+      'Tasa de Finalización:', `${completionRatePct}%`, '',
+      'Total Pendientes (Planif. + Venc.):', pendingTotalCount, totalActivitiesCount > 0 ? `${((pendingTotalCount / totalActivitiesCount) * 100).toFixed(1)}%` : '0.0%'
     ],
     [
-      'Actividades con Retraso:', metrics.delayedActivitiesCount || 0, '',
+      'Completadas fuera de fecha orig.:', completedLateDisplay, '',
       'Completadas:', completedCount, totalActivitiesCount > 0 ? `${((completedCount / totalActivitiesCount) * 100).toFixed(1)}%` : '0.0%'
     ],
     [
-      'Promedio Retraso:', `${(metrics.avgDelayDays || 0).toFixed(1)} días`, '',
+      'Promedio Retraso (al completar):', `${(metrics.avgDelayDays || 0).toFixed(1)} días`, '',
       '', '', ''
     ]
   ];
@@ -298,40 +368,11 @@ export const exportActivitiesToExcel = async (data: any, filtersInfo: string) =>
     }
   });
 
-  // Fila para actividades sin resultado
-  const noResultPct = totalActivitiesCount > 0 ? ((totalNoResultCount / totalActivitiesCount) * 100).toFixed(1) + '%' : '0.0%';
-  const noResultRow = summarySheet.addRow([
-    'Sin resultado / Pendiente',
-    'En proceso / Planificada',
-    totalNoResultCount,
-    noResultPct,
-    '-'
-  ]);
-  noResultRow.height = 21;
-  for (let c = 1; c <= 5; c++) {
-    const cell = noResultRow.getCell(c);
-    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFFFF' } };
-    cell.border = thinBorder;
-    if (c === 1) {
-      cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF94A3B8' } };
-      cell.alignment = { vertical: 'middle', horizontal: 'left' };
-    } else if (c === 2) {
-      cell.font = { name: 'Calibri', size: 9, italic: true, color: { argb: 'FF94A3B8' } };
-      cell.alignment = { vertical: 'middle', horizontal: 'left' };
-    } else if (c === 3) {
-      cell.font = { name: 'Calibri', size: 10, color: { argb: 'FF64748B' } };
-      cell.alignment = { vertical: 'middle', horizontal: 'right' };
-    } else {
-      cell.font = { name: 'Calibri', size: 10, color: { argb: 'FF94A3B8' } };
-      cell.alignment = { vertical: 'middle', horizontal: 'center' };
-    }
-  }
-
-  // Fila Subtotal Gestionadas con Resultado
+  // Fila Subtotal Gestionadas con Resultado (Llamadas/Gestiones con etiqueta de resultado)
   const subtotalPctTotal = totalActivitiesCount > 0 ? ((totalWithResultCount / totalActivitiesCount) * 100).toFixed(1) + '%' : '0.0%';
   const subtotalRow = summarySheet.addRow([
-    'SUBTOTAL GESTIONADAS CON RESULTADO',
-    'Concluidas',
+    'SUBTOTAL COMPLETADAS CON RESULTADO',
+    'Gestiones con etiqueta de resultado',
     totalWithResultCount,
     subtotalPctTotal,
     '100.0%'
@@ -343,6 +384,82 @@ export const exportActivitiesToExcel = async (data: any, filtersInfo: string) =>
     cell.border = thinBorder;
     cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF002D5A' } };
     cell.alignment = { vertical: 'middle', horizontal: c <= 2 ? 'left' : (c === 3 ? 'right' : 'center') };
+  }
+
+  // Fila para actividades COMPLETADAS pero sin etiqueta de resultado (ej. tareas, reuniones o seguimientos cerrados sin etiqueta)
+  const compNoResPct = totalActivitiesCount > 0 ? ((completedWithoutResultCount / totalActivitiesCount) * 100).toFixed(1) + '%' : '0.0%';
+  const compNoResRow = summarySheet.addRow([
+    'Completadas sin etiqueta de resultado',
+    'Tareas / Reuniones / Seguimientos cerrados',
+    completedWithoutResultCount,
+    compNoResPct,
+    '-'
+  ]);
+  compNoResRow.height = 21;
+  for (let c = 1; c <= 5; c++) {
+    const cell = compNoResRow.getCell(c);
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFFFF' } };
+    cell.border = thinBorder;
+    if (c === 1) {
+      cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF334155' } };
+      cell.alignment = { vertical: 'middle', horizontal: 'left' };
+    } else if (c === 2) {
+      cell.font = { name: 'Calibri', size: 9, italic: true, color: { argb: 'FF64748B' } };
+      cell.alignment = { vertical: 'middle', horizontal: 'left' };
+    } else if (c === 3) {
+      cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF334155' } };
+      cell.alignment = { vertical: 'middle', horizontal: 'right' };
+    } else {
+      cell.font = { name: 'Calibri', size: 10, color: { argb: 'FF64748B' } };
+      cell.alignment = { vertical: 'middle', horizontal: 'center' };
+    }
+  }
+
+  // Fila Total Actividades Completadas (Con Resultado + Sin etiqueta de resultado = Total Completadas)
+  const totalCompPct = totalActivitiesCount > 0 ? ((totalCompletedReconciled / totalActivitiesCount) * 100).toFixed(1) + '%' : '0.0%';
+  const totalCompRow = summarySheet.addRow([
+    'TOTAL ACTIVIDADES COMPLETADAS',
+    'Con resultado + Sin etiqueta de resultado',
+    totalCompletedReconciled,
+    totalCompPct,
+    '-'
+  ]);
+  totalCompRow.height = 22;
+  for (let c = 1; c <= 5; c++) {
+    const cell = totalCompRow.getCell(c);
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFECFDF5' } };
+    cell.border = thinBorder;
+    cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF047857' } };
+    cell.alignment = { vertical: 'middle', horizontal: c <= 2 ? 'left' : (c === 3 ? 'right' : 'center') };
+  }
+
+  // Fila para actividades PENDIENTES por realizar (Planificadas + Vencidas)
+  const pendingPct = totalActivitiesCount > 0 ? ((pendingWithoutResultCount / totalActivitiesCount) * 100).toFixed(1) + '%' : '0.0%';
+  const noResultRow = summarySheet.addRow([
+    'Pendientes por realizar (Sin resultado aún)',
+    `Planificadas (${plannedCount}) + Vencidas (${overdueCount})`,
+    pendingWithoutResultCount,
+    pendingPct,
+    '-'
+  ]);
+  noResultRow.height = 21;
+  for (let c = 1; c <= 5; c++) {
+    const cell = noResultRow.getCell(c);
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFBEB' } };
+    cell.border = thinBorder;
+    if (c === 1) {
+      cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FFB45309' } };
+      cell.alignment = { vertical: 'middle', horizontal: 'left' };
+    } else if (c === 2) {
+      cell.font = { name: 'Calibri', size: 9, italic: true, color: { argb: 'FFB45309' } };
+      cell.alignment = { vertical: 'middle', horizontal: 'left' };
+    } else if (c === 3) {
+      cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FFB45309' } };
+      cell.alignment = { vertical: 'middle', horizontal: 'right' };
+    } else {
+      cell.font = { name: 'Calibri', size: 10, color: { argb: 'FFB45309' } };
+      cell.alignment = { vertical: 'middle', horizontal: 'center' };
+    }
   }
 
   // Fila Total General
@@ -441,10 +558,11 @@ export const exportActivitiesToExcel = async (data: any, filtersInfo: string) =>
     const successful = uCounts.SUCCESSFUL || 0;
     const unsuccessful = uCounts.UNSUCCESSFUL || 0;
     const noTarget = uCounts.NO_TARGET || 0;
-    const noResult = uCounts.NO_RESULT || 0;
-    const total = (u.assigned !== undefined && u.assigned > 0) 
-      ? u.assigned 
-      : (noAnswer + callBack + interested + successful + unsuccessful + noTarget + noResult);
+    const noResult = (uCounts.COMPLETED_NO_RESULT || 0) + (uCounts.PENDING_NO_RESULT || 0) + (uCounts.NO_RESULT || 0);
+    const rowSum = noAnswer + callBack + interested + successful + unsuccessful + noTarget + noResult;
+    const total = activities.length > 0
+      ? rowSum
+      : ((u.assigned !== undefined && u.assigned > 0) ? u.assigned : rowSum);
 
     colTotals.noAnswer += noAnswer;
     colTotals.callBack += callBack;

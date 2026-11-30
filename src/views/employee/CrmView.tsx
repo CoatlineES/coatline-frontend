@@ -892,11 +892,22 @@ export default function CrmView() {
   const handleExportDashboardActivities = async (format: 'excel' | 'pdf') => {
     setExportingTarget(format);
     try {
-      let filtersInfo = 'Panel de Control - Mis actividades pendientes';
-      if (dashboardActivityStatusFilter !== 'ALL') filtersInfo += ` | Estado: ${dashboardActivityStatusFilter}`;
+      const hasCompletionOrResult = Boolean(
+        activitiesFilters.result ||
+        activitiesFilters.completedAtFrom ||
+        activitiesFilters.completedAtTo
+      );
+      const effectiveStatus = (dashboardActivityStatusFilter === 'PLANNED' && hasCompletionOrResult)
+        ? 'ALL'
+        : dashboardActivityStatusFilter;
+
+      let filtersInfo = 'Panel de Control';
+      if (effectiveStatus !== 'ALL') {
+        filtersInfo += ` | Estado: ${effectiveStatus === 'PLANNED' ? 'Planeadas' : 'Completadas'}`;
+      }
       if (dashboardActivityUserFilter !== 'ALL') {
         const u = users.find(x => x.id === dashboardActivityUserFilter);
-        if (u) filtersInfo += ` | Responsable: ${u.display_name || u.name}`;
+        if (u) filtersInfo += ` | Responsable: ${(u as any).display_name || u.name}`;
       }
       if (dashboardActivityAccountFilter !== 'ALL') {
         const a = accounts.find(x => x.id === dashboardActivityAccountFilter);
@@ -907,7 +918,19 @@ export default function CrmView() {
         if (c) filtersInfo += ` | Contacto: ${c.name}`;
       }
       if (dashboardActivityDateFilter !== 'ALL') {
-        filtersInfo += ` | Fecha: ${dashboardActivityDateFilter}`;
+        filtersInfo += ` | Fecha Planificada: ${dashboardActivityDateFilter}`;
+      }
+      if (activitiesFilters.activityType) {
+        filtersInfo += ` | Tipo: ${getActivityTypeLabel(activitiesFilters.activityType as ActivityType)}`;
+      }
+      if (activitiesFilters.result) {
+        filtersInfo += ` | Resultado: ${getActivityResultLabel(activitiesFilters.result)}`;
+      }
+      if (activitiesFilters.startDate || activitiesFilters.endDate) {
+        filtersInfo += ` | Creación: ${activitiesFilters.startDate || '*'} a ${activitiesFilters.endDate || '*'}`;
+      }
+      if (activitiesFilters.completedAtFrom || activitiesFilters.completedAtTo) {
+        filtersInfo += ` | Completado: ${activitiesFilters.completedAtFrom || '*'} a ${activitiesFilters.completedAtTo || '*'}`;
       }
 
       const params = new URLSearchParams();
@@ -916,62 +939,52 @@ export default function CrmView() {
       if (dashboardActivityContactFilter !== 'ALL') params.append('contactId', dashboardActivityContactFilter);
       if (dashboardActivityBusinessLineFilter !== 'ALL') params.append('businessLineId', dashboardActivityBusinessLineFilter);
 
-      const now = new Date();
-      const today0 = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-      const today1 = new Date(today0.getTime() + 86400000 - 1);
-      if (dashboardActivityDateFilter === 'TODAY') {
-        params.append('startDate', today0.toISOString());
-        params.append('endDate', today1.toISOString());
-      } else if (dashboardActivityDateFilter === 'TOMORROW') {
-        const tomorrow0 = new Date(today0.getTime() + 86400000);
-        const tomorrow1 = new Date(tomorrow0.getTime() + 86400000 - 1);
-        params.append('startDate', tomorrow0.toISOString());
-        params.append('endDate', tomorrow1.toISOString());
-      } else if (dashboardActivityDateFilter === 'WEEK') {
-        const week1 = new Date(today0.getTime() + 7 * 86400000 - 1);
-        params.append('startDate', today0.toISOString());
-        params.append('endDate', week1.toISOString());
-      } else if (dashboardActivityDateFilter === 'OVERDUE') {
-        params.append('endDate', today0.toISOString());
-      } else if (dashboardActivityDateFilter === 'RANGE') {
-        if (dashboardActivityRangeFrom) {
-          const [y, m, d] = dashboardActivityRangeFrom.split('-').map(Number);
-          params.append('startDate', new Date(y, m - 1, d, 0, 0, 0, 0).toISOString());
-        }
-        if (dashboardActivityRangeTo) {
-          const [y, m, d] = dashboardActivityRangeTo.split('-').map(Number);
-          const to = new Date(y, m - 1, d, 23, 59, 59, 999);
-          params.append('endDate', to.toISOString());
-        }
-      }
-        
       // Agregar filtros globales de actividades
-      if (debouncedSearchQuery) params.append('search', debouncedSearchQuery);
-      if (debouncedActivitiesFilters.userId) params.append('userId', debouncedActivitiesFilters.userId);
-      if (debouncedActivitiesFilters.activityType) params.append('activityType', debouncedActivitiesFilters.activityType);
-      if (debouncedActivitiesFilters.result) params.append('result', debouncedActivitiesFilters.result);
-      
-        if (debouncedActivitiesFilters.startDate) { params.append('startDate', debouncedActivitiesFilters.startDate + 'T00:00:00.000Z'); }
-        if (debouncedActivitiesFilters.endDate) { params.append('endDate', debouncedActivitiesFilters.endDate + 'T23:59:59.999Z'); }
-        if (debouncedActivitiesFilters.completedAtFrom) { params.append('completedAtFrom', debouncedActivitiesFilters.completedAtFrom + 'T00:00:00.000Z'); }
-        if (debouncedActivitiesFilters.completedAtTo) { params.append('completedAtTo', debouncedActivitiesFilters.completedAtTo + 'T23:59:59.999Z'); }
-        if ((debouncedActivitiesFilters as any).plannedDateFrom) { params.append('plannedDateFrom', (debouncedActivitiesFilters as any).plannedDateFrom + 'T00:00:00.000Z'); }
-        if ((debouncedActivitiesFilters as any).plannedDateTo) { params.append('plannedDateTo', (debouncedActivitiesFilters as any).plannedDateTo + 'T23:59:59.999Z'); }
-
-
-      if (debouncedActivitiesFilters.startDate || debouncedActivitiesFilters.endDate) {
-        filtersInfo += " | Creación: " + (debouncedActivitiesFilters.startDate || '*') + " a " + (debouncedActivitiesFilters.endDate || '*');
+      if (searchQuery.trim()) params.append('search', searchQuery.trim());
+      if (activitiesFilters.userId) params.append('userId', activitiesFilters.userId);
+      if (
+        activitiesFilters.activityType &&
+        activitiesFilters.activityType !== ActivityType.CALL &&
+        activitiesFilters.activityType !== ActivityType.LLAMADA
+      ) {
+        params.append('activityType', activitiesFilters.activityType);
       }
-      if (debouncedActivitiesFilters.completedAtFrom || debouncedActivitiesFilters.completedAtTo) {
-        filtersInfo += " | Completado: " + (debouncedActivitiesFilters.completedAtFrom || '*') + " a " + (debouncedActivitiesFilters.completedAtTo || '*');
-      }
+      if (activitiesFilters.result) params.append('result', activitiesFilters.result);
+      if (activitiesFilters.startDate) params.append('startDate', activitiesFilters.startDate + 'T00:00:00.000Z');
+      if (activitiesFilters.endDate) params.append('endDate', activitiesFilters.endDate + 'T23:59:59.999Z');
+      if (activitiesFilters.completedAtFrom) params.append('completedAtFrom', activitiesFilters.completedAtFrom + 'T00:00:00.000Z');
+      if (activitiesFilters.completedAtTo) params.append('completedAtTo', activitiesFilters.completedAtTo + 'T23:59:59.999Z');
       
       const res = await api.get(`/activities/export-report?${params.toString()}`);
+      const reportData = { ...(res.data || {}) };
+
+      // Si hay filtros específicos activos en el Panel (ej. Resultado, Tipo, Fecha Planificada, Contacto, Empresa, Búsqueda),
+      // filtramos las actividades del reporte con exactamente los mismos criterios que la tabla en pantalla
+      const hasSpecificPanelFilter = Boolean(
+        searchQuery.trim() ||
+        dashboardActivityUserFilter !== 'ALL' ||
+        dashboardActivityAccountFilter !== 'ALL' ||
+        dashboardActivityContactFilter !== 'ALL' ||
+        dashboardActivityBusinessLineFilter !== 'ALL' ||
+        dashboardActivityDateFilter !== 'ALL' ||
+        activitiesFilters.activityType ||
+        activitiesFilters.result ||
+        activitiesFilters.startDate ||
+        activitiesFilters.endDate ||
+        activitiesFilters.completedAtFrom ||
+        activitiesFilters.completedAtTo ||
+        effectiveStatus === 'COMPLETED'
+      );
+
+      if (hasSpecificPanelFilter && Array.isArray(reportData.activities)) {
+        const visibleIds = new Set(filteredActivities.map(a => a.id));
+        reportData.activities = reportData.activities.filter((a: any) => visibleIds.has(a.id));
+      }
       
       if (format === 'excel') {
-        await exportActivitiesToExcel(res.data, filtersInfo);
+        await exportActivitiesToExcel(reportData, filtersInfo);
       } else if (format === 'pdf') {
-        setPdfData({ data: res.data, filtersInfo });
+        setPdfData({ data: reportData, filtersInfo });
         setTimeout(() => {
           if (pdfRef.current) {
             html2pdf().from(pdfRef.current).set({
